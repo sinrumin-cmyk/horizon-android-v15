@@ -53,11 +53,11 @@ jobs:
 
       - name: Build libhorizon_game.so
         working-directory: horizon
-        # The 2-core private runner cannot fit thin-LTO `codegen-units = 1`:
-        # it died with SIGTERM while codegenning horizon-client. Sixteen units
-        # and no LTO keep the peak per-rustc footprint and the link small.
+        # Thin-LTO `codegen-units = 1` died with SIGTERM on the 2-core
+        # private runner while codegenning horizon-client. Sixteen units and
+        # no LTO keep the peak per-rustc footprint and the link small.
         env:
-          CARGO_BUILD_JOBS: "2"
+          CARGO_BUILD_JOBS: "4"
           CARGO_PROFILE_RELEASE_LTO: "false"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
           CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
