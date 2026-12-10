@@ -1,0 +1,75 @@
+name: Build APK
+on:
+  workflow_dispatch:
+    inputs:
+      horizon_ref:
+        description: "horizon-rust/horizon branch, tag or commit the patch applies to"
+        default: "a94df9a3d0b894a88bb44c990c800b78ab46ae39"
+  push:
+    branches: [main]
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get Horizon and apply the Android patch
+        run: |
+          # The project moved to GitLab; the old github.com/ludovic111/horizon is gone.
+          # fetch --depth 1 avoids cloning the whole (very large) history for one pinned commit.
+          REF="${{ github.event.inputs.horizon_ref || 'a94df9a3d0b894a88bb44c990c800b78ab46ae39' }}"
+          git init horizon
+          git -C horizon remote add origin https://gitlab.com/horizon-rust/horizon.git
+          git -C horizon fetch --depth 1 origin "$REF"
+          git -C horizon checkout -q FETCH_HEAD
+          python3 rust/apply_patch.py horizon
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: horizon
+          cache-on-failure: true
+      - run: cargo install cargo-ndk --locked
+
+      - name: Who pulls in arboard on Android? (diagnostic)
+        working-directory: horizon
+        run: cargo tree -p horizon-client --target aarch64-linux-android -i arboard || echo "arboard is not in the Android dependency tree"
+
+      - name: Build libhorizon_game.so
+        working-directory: horizon
+        run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs"
+          cargo ndk -t arm64-v8a -P 26 -o "$GITHUB_WORKSPACE/app/src/main/jniLibs" \
+            build --release --lib -p horizon-game --no-default-features --features audio
+          cp "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so \
+            "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+      - run: gradle assembleDebug --no-daemon
+
+      - name: Check that every manifest class is inside the APK
+        run: |
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          unzip -l "$apk" | grep -E "classes[0-9]*\.dex" || { echo "No classes.dex in APK"; exit 1; }
+          unzip -l "$apk" | grep "lib/arm64-v8a/libhorizon_game.so" || { echo "libhorizon_game.so missing"; exit 1; }
+          mkdir -p dexcheck && unzip -o -q "$apk" 'classes*.dex' -d dexcheck
+          for c in LauncherActivity LogActivity HorizonActivity; do
+            grep -aq "Ldev/horizon/mobile/$c;" dexcheck/*.dex || { echo "Class $c missing from dex"; exit 1; }
+          done
+          echo "APK contents OK"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
