@@ -11,9 +11,18 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+
+      # The image carries several GB of SDKs this build never uses; the Rust
+      # release target is large, and a full runner disk kills the job.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/lib/android/sdk/emulator /usr/local/lib/android/sdk/system-images
+          sudo apt-get clean
+          df -h /
 
       - name: Get Horizon and apply the Android patch
         run: |
@@ -25,6 +34,9 @@ jobs:
           git -C horizon fetch --depth 1 origin "$REF"
           git -C horizon checkout -q FETCH_HEAD
           python3 rust/apply_patch.py horizon
+          # The patch needs the working tree only; the packfile is large.
+          rm -rf horizon/.git
+          df -h .
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -41,7 +53,17 @@ jobs:
 
       - name: Build libhorizon_game.so
         working-directory: horizon
+        # The 2-core private runner cannot fit thin-LTO `codegen-units = 1`:
+        # it died with SIGTERM while codegenning horizon-client. Sixteen units
+        # and no LTO keep the peak per-rustc footprint and the link small.
+        env:
+          CARGO_BUILD_JOBS: "2"
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
         run: |
+          free -m
+          df -h .
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs"
           cargo ndk -t arm64-v8a -P 26 -o "$GITHUB_WORKSPACE/app/src/main/jniLibs" \
