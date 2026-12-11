@@ -115,6 +115,37 @@ edit(root / "crates/horizon-client-render/src/auth.rs", [
      '    };\n    match agent()'),
 ])
 
+# Android recreates the window's native surface while the game is backgrounded (another app,
+# Home, the screen going off). The renderer's wgpu surface still points at the destroyed
+# window, and acquiring from it only times out -- a black screen with the sound still
+# playing -- so a resume that already has a window reattaches the surface and redraws.
+edit(client / "src/game/runtime/window_handler.rs", [(
+    "    fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n        if self.window.is_some() {\n            return;\n        }",
+    "    fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n        if self.window.is_some() {\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            if let Some(renderer) = &mut self.renderer {\n"
+    "                let _ = renderer.recreate_surface();\n"
+    "            }\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            if let Some(window) = &self.window {\n"
+    "                window.request_redraw();\n"
+    "            }\n"
+    "            return;\n        }",
+)])
+edit(client / "src/game/runtime/loading_screen.rs", [(
+    "    pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n        if self.window.is_some() {\n            return;\n        }",
+    "    pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {\n        if self.window.is_some() {\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            if let Some(renderer) = &mut self.renderer {\n"
+    "                let _ = renderer.recreate_surface();\n"
+    "            }\n"
+    "            #[cfg(target_os = \"android\")]\n"
+    "            if let Some(window) = &self.window {\n"
+    "                window.request_redraw();\n"
+    "            }\n"
+    "            return;\n        }",
+)])
+
 # The cdylib is the game crate: it can start the mod host, which the client cannot depend on.
 # `android_main` lives there and calls `horizon_game::main`.
 edit(root / "crates/horizon-game/src/lib.rs", [
