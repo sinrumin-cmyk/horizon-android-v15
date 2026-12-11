@@ -1,11 +1,17 @@
 package dev.horizon.mobile;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.View;
@@ -19,13 +25,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class LauncherActivity extends Activity {
-    private static final int PICK_ZIP = 1, PICK_LAYOUT = 2;
+    private static final int PICK_ZIP = 1, PICK_LAYOUT = 2, REQ_STORAGE_SETTINGS = 3, REQ_STORAGE_LEGACY = 4;
     private SharedPreferences prefs;
     private TextView status, importState, distLabel, accountLabel, layoutLabel;
     private EditText world, nick;
     private SeekBar dist;
     private Switch startInWorld, creativeSwitch;
     private float dp;
+    private boolean pendingQuickInstall;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -243,11 +250,14 @@ public class LauncherActivity extends Activity {
 
         // ---- game files
         LinearLayout files = m.card("Файлы игры", "📦");
-        TextView help = m.text("Файлы делаются на ПК шагом prepare из твоей копии Minecraft Java (папка " + Dirs.VERSION
-                + " из game-files/horizon-client). Их запаковывают в zip и импортируют сюда.", Md3.BODY, m.onVariant);
+        TextView help = m.text("Файлы готовятся из твоей копии Minecraft Java (папка " + Dirs.VERSION
+                + " из game-files/horizon-client). На телефоне tools/termux_prepare.sh кладёт готовый "
+                + "horizon-" + Dirs.VERSION + "-files.zip в «Загрузки»: кнопка ниже заберёт его сама. "
+                + "На ПК папку " + Dirs.VERSION + " запакуй в zip и выбери вручную.", Md3.BODY, m.onVariant);
         help.setPadding(0, px(12), 0, 0);
         files.addView(help);
-        files.addView(m.tonal("Импорт файлов игры (.zip)", v -> pickZip()), m.buttonParams(14, 48));
+        files.addView(m.filled("Быстрая установка из Загрузок", v -> quickInstall()), m.buttonParams(14, 48));
+        files.addView(m.outlinedButton("Выбрать zip вручную", v -> pickZip()), m.buttonParams(10, 48));
         importState = m.text("", Md3.BODY, m.onVariant);
         importState.setPadding(0, px(8), 0, 0);
         files.addView(importState);
@@ -308,6 +318,10 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (pendingQuickInstall && storageReady()) {
+            pendingQuickInstall = false;
+            quickInstall();
+        }
         if (status != null) refreshStatus();
         if (layoutLabel != null) refreshLayout();   // the editor may have changed the chosen layout
     }
@@ -321,7 +335,7 @@ public class LauncherActivity extends Activity {
     private void refreshStatus() {
         boolean ok = Dirs.hasResources(this);
         StringBuilder s = new StringBuilder();
-        s.append(ok ? "✔  Файлы игры на месте" : "✖  Файлов игры нет: сначала импорт");
+        s.append(ok ? "✔  Файлы игры на месте" : "✖  Файлов игры нет: нажми «Быстрая установка»");
         if (crashedSinceLastLaunch()) s.append("\n⚠  Прошлый запуск завершился ошибкой: смотри «Логи и ошибки»");
         status.setText(s);
         status.setTextColor(ok ? m.onPrimaryContainer : m.onErrorContainer);
@@ -379,7 +393,13 @@ public class LauncherActivity extends Activity {
 
     private void play() {
         if (!Dirs.hasResources(this)) {
-            Toast.makeText(this, "Сначала импортируй файлы игры", Toast.LENGTH_LONG).show();
+            m.show(new android.app.AlertDialog.Builder(this)
+                    .setTitle("Файлы игры не установлены")
+                    .setMessage("Лаунчер сам возьмёт horizon-*.zip из папки «Загрузки» (так его кладёт "
+                            + "tools/termux_prepare.sh) или можно выбрать архив вручную.")
+                    .setPositiveButton("Установить", (d, w) -> quickInstall())
+                    .setNeutralButton("Выбрать вручную", (d, w) -> pickZip())
+                    .setNegativeButton("Отмена", null));
             return;
         }
         saveSettings();
@@ -469,12 +489,106 @@ public class LauncherActivity extends Activity {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
         i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+        // Start in Downloads: that is where tools/termux_prepare.sh writes the zip.
+        i.putExtra("android.provider.extra.INITIAL_URI",
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"));
         startActivityForResult(i, PICK_ZIP);
+    }
+
+    /** One tap: take the newest horizon-*.zip from Downloads and unpack it in place. */
+    private void quickInstall() {
+        if (!storageReady()) {
+            pendingQuickInstall = true;
+            requestStorage();
+            return;
+        }
+        File zip = findGameZip();
+        if (zip == null) {
+            Toast.makeText(this, "В «Загрузках» нет horizon-*.zip — выбери архив вручную", Toast.LENGTH_LONG).show();
+            pickZip();
+            return;
+        }
+        startImport(Uri.fromFile(zip), zip.getName());
+    }
+
+    /** All-files access on Android 11+, the old read permission before that. */
+    private boolean storageReady() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestStorage() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                startActivityForResult(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName())), REQ_STORAGE_SETTINGS);
+            } catch (Throwable e) {
+                try {
+                    startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                            REQ_STORAGE_SETTINGS);
+                } catch (Throwable e2) {
+                    pendingQuickInstall = false;
+                    pickZip();
+                }
+            }
+        } else {
+            requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STORAGE_LEGACY);
+        }
+    }
+
+    /** The launcher's own zip, as written by tools/termux_prepare.sh. */
+    private File findGameZip() {
+        File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        File[] list = dir.listFiles();
+        File best = null;
+        if (list != null) for (File f : list) {
+            if (!f.isFile()) continue;
+            String n = f.getName().toLowerCase(java.util.Locale.ROOT);
+            if (!n.endsWith(".zip") || !n.contains("horizon")) continue;
+            if (best == null || f.lastModified() > best.lastModified()) best = f;
+        }
+        return best;
+    }
+
+    private void startImport(Uri uri, String name) {
+        importState.setText("Установка: " + name);
+        new Thread(() -> {
+            try {
+                ZipImport.run(getContentResolver(), uri, Dirs.resources(this),
+                        t -> runOnUiThread(() -> importState.setText(t)));
+                runOnUiThread(() -> Toast.makeText(this, "Файлы игры установлены", Toast.LENGTH_LONG).show());
+            } catch (Throwable e) {
+                runOnUiThread(() -> importState.setText("Ошибка импорта: " + e.getMessage()));
+            }
+            runOnUiThread(this::refreshStatus);
+        }, "import").start();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(req, perms, res);
+        if (req != REQ_STORAGE_LEGACY) return;
+        if (storageReady()) {
+            pendingQuickInstall = false;
+            quickInstall();
+        } else {
+            pendingQuickInstall = false;
+            Toast.makeText(this, "Без доступа к «Загрузкам» выбери zip вручную", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_STORAGE_SETTINGS) {
+            if (pendingQuickInstall && storageReady()) {
+                pendingQuickInstall = false;
+                quickInstall();
+            } else {
+                pendingQuickInstall = false;
+            }
+            return;
+        }
         if ((req != PICK_ZIP && req != PICK_LAYOUT) || res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if (req == PICK_LAYOUT) {
@@ -488,15 +602,7 @@ public class LauncherActivity extends Activity {
             }
             return;
         }
-        importState.setText("Начинаю…");
-        new Thread(() -> {
-            try {
-                ZipImport.run(getContentResolver(), uri, Dirs.resources(this), t -> runOnUiThread(() -> importState.setText(t)));
-            } catch (Throwable e) {
-                runOnUiThread(() -> importState.setText("Ошибка импорта: " + e.getMessage()));
-            }
-            runOnUiThread(this::refreshStatus);
-        }, "import").start();
+        startImport(uri, "архив");
     }
 
     // ---- small UI helper ----
