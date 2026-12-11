@@ -53,9 +53,14 @@ jobs:
 
       - name: Build libhorizon_game.so
         working-directory: horizon
-        # The public runner has 4 cores and 16 GiB: the shipped release
-        # profile (thin LTO, codegen-units = 1) fits here. It did not fit
-        # the 2-core/7 GiB private runner, which is why this repo is public.
+        # The official release profile (thin LTO, codegen-units = 1) was killed
+        # with exit 143 (SIGTERM) during horizon-client codegen even on the
+        # public 4-core/16 GiB runner. Build with the proven fast settings
+        # (no LTO, 16 codegen units, 2 jobs) so the APK is produced reliably.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "false"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_BUILD_JOBS: "2"
         run: |
           free -m
           df -h .
