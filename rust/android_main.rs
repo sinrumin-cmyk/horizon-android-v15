@@ -3,6 +3,18 @@
 #![allow(unsafe_code)]
 use winit::platform::android::activity::AndroidApp;
 
+/// Runs when the framework loads `libhorizon_game.so`, before android-activity spawns the
+/// `android_main` thread. That thread hosts the event loop and the renderer, whose startup
+/// future is deeper than Rust's 2 MiB default (the first menu build overflowed it). Give default
+/// Rust threads the same 136 MiB the guest-stack crate reserves; guest threads still set their
+/// own size explicitly.
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(_vm: *mut std::ffi::c_void, _reserved: *mut std::ffi::c_void) -> i32 {
+    // SAFETY: called once by the JVM before this library spawns any Rust thread.
+    unsafe { std::env::set_var("RUST_MIN_STACK", "142606336") };
+    0x0001_0006 // JNI_VERSION_1_6
+}
+
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     // The client sets up HORIZON_HOME, the launcher's environment, logging and the crash handler
