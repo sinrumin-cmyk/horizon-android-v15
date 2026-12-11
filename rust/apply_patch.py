@@ -128,6 +128,17 @@ edit(root / "crates/horizon-game/src/lib.rs", [
      "    #[cfg(not(target_os = \"android\"))]\n    horizon_guest_stack::prepare_main();\n"),
 ])
 
+# Android's target_os is "android", not "linux": the stack inspection has no Android
+# implementation and exits(1) from prepare_main(), which exit_if_compile_child() calls.
+edit(root / "crates/horizon-guest-stack/src/lib.rs", [(
+    "pub fn prepare_main() {\n    if let Err(error) = prepare() {",
+    "pub fn prepare_main() {\n"
+    "    if cfg!(target_os = \"android\") {\n"
+    "        return; // no stack inspection on Android\n"
+    "    }\n"
+    "    if let Err(error) = prepare() {",
+)])
+
 # arboard has no Android backend: an always-empty stand-in with the same calls.
 # The file is found by content (upstream moves files around); the shim is appended, so no anchor text is needed.
 SHIM = '''
