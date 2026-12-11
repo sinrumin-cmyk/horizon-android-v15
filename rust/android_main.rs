@@ -8,10 +8,21 @@ use winit::platform::android::activity::AndroidApp;
 /// future is deeper than Rust's 2 MiB default (the first menu build overflowed it). Give default
 /// Rust threads the same 136 MiB the guest-stack crate reserves; guest threads still set their
 /// own size explicitly.
+extern "C" fn set_rust_stack() {
+    // SAFETY: called by the loader/JVM before this library spawns any Rust thread.
+    unsafe { std::env::set_var("RUST_MIN_STACK", "142606336") };
+}
+
+/// std reads `RUST_MIN_STACK` once, at the first thread spawn. A constructor runs at `dlopen`,
+/// which is before android-activity creates the `android_main` thread; this does not depend on
+/// `JNI_OnLoad` ordering.
+#[used]
+#[unsafe(link_section = ".init_array")]
+static INIT_RUST_STACK: extern "C" fn() = set_rust_stack;
+
 #[unsafe(no_mangle)]
 pub extern "system" fn JNI_OnLoad(_vm: *mut std::ffi::c_void, _reserved: *mut std::ffi::c_void) -> i32 {
-    // SAFETY: called once by the JVM before this library spawns any Rust thread.
-    unsafe { std::env::set_var("RUST_MIN_STACK", "142606336") };
+    set_rust_stack();
     0x0001_0006 // JNI_VERSION_1_6
 }
 
