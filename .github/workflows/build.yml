@@ -79,7 +79,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
-      - run: gradle assembleDebug --no-daemon
+
+      # Decode the stable key from secrets. Without it the APK is signed with the
+      # throwaway debug key, which cannot update an already installed build.
+      - name: Decode the stable signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.HORIZON_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/horizon.jks"
+            echo "Stable signing key ready"
+          else
+            echo "::warning::HORIZON_KEYSTORE_BASE64 is not set; this APK will use the debug key"
+          fi
+
+      - name: Build APK
+        env:
+          HORIZON_KEYSTORE: ${{ runner.temp }}/horizon.jks
+          HORIZON_KEYSTORE_PASSWORD: ${{ secrets.HORIZON_KEYSTORE_PASSWORD }}
+          HORIZON_KEY_ALIAS: ${{ secrets.HORIZON_KEY_ALIAS }}
+          HORIZON_KEY_PASSWORD: ${{ secrets.HORIZON_KEY_PASSWORD }}
+          HORIZON_VERSION_CODE: ${{ 1500 + github.run_number }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Check the stable signature
+        run: |
+          apk=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          [ -x "$APKSIGNER" ] || APKSIGNER=apksigner
+          "$APKSIGNER" verify --print-certs "$apk" | grep -q 'CN=Horizon Android' \
+            || { echo "APK is not signed with the stable key"; exit 1; }
+          echo "Stable signature OK"
 
       - name: Check that every manifest class is inside the APK
         run: |

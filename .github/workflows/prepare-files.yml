@@ -1,0 +1,93 @@
+name: Prepare game files
+
+on:
+  workflow_dispatch:
+    inputs:
+      horizon_ref:
+        description: "Horizon commit to prepare with"
+        default: "a94df9a3d0b894a88bb44c990c800b78ab46ae39"
+
+# The asset is written back to the public release, so the launcher can download it.
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /opt/hostedtoolcache/CodeQL \
+                      /usr/local/lib/android/sdk/emulator /usr/local/lib/android/sdk/system-images
+          sudo apt-get clean
+          df -h /
+
+      - name: Get Horizon
+        run: |
+          REF="${{ github.event.inputs.horizon_ref || 'a94df9a3d0b894a88bb44c990c800b78ab46ae39' }}"
+          git init horizon
+          git -C horizon remote add origin https://gitlab.com/horizon-rust/horizon.git
+          git -C horizon fetch --depth 1 origin "$REF"
+          git -C horizon checkout -q FETCH_HEAD
+          rm -rf horizon/.git
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: horizon
+          cache-on-failure: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+
+      - name: Download Minecraft 26.3
+        run: |
+          python3 tools/fetch_minecraft.py horizon/research-lock.json "$HOME/.minecraft"
+          df -h .
+
+      - name: Build horizon-prepare
+        working-directory: horizon
+        run: cargo build --release -p horizon-prepare
+
+      - name: Prepare the complete resource folder
+        working-directory: horizon
+        run: |
+          VERSION=$(python3 -c "import json;print(json.load(open('research-lock.json'))['minecraft']['version'])")
+          ./target/release/horizon-prepare --prepare --complete \
+            --server-jar "$HOME/.minecraft/server-$VERSION.jar" \
+            --minecraft-dir "$HOME/.minecraft" --root "$PWD"
+          df -h .
+
+      - name: Zip the prepared folder
+        run: |
+          VERSION=$(python3 -c "import json;print(json.load(open('horizon/research-lock.json'))['minecraft']['version'])")
+          (cd "horizon/.local/horizon-client" && zip -qr "$GITHUB_WORKSPACE/horizon-$VERSION-files.zip" "$VERSION")
+          SHA=$(sha256sum "horizon-$VERSION-files.zip" | cut -d' ' -f1)
+          echo "SHA-256: $SHA" | tee sha256.txt
+          {
+            echo "### Game files $VERSION"
+            echo ""
+            echo "- Asset: \`horizon-$VERSION-files.zip\`"
+            echo "- SHA-256: \`$SHA\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          ls -lh "horizon-$VERSION-files.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-files
+          path: horizon-*-files.zip
+          retention-days: 2
+
+      - name: Publish the release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(python3 -c "import json;print(json.load(open('horizon/research-lock.json'))['minecraft']['version'])")
+          gh release view "files-$VERSION" >/dev/null 2>&1 || \
+            gh release create "files-$VERSION" --title "Game files $VERSION" \
+              --notes "Prepared by horizon-prepare from Minecraft $VERSION."
+          gh release upload "files-$VERSION" "horizon-$VERSION-files.zip" --clobber
