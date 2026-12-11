@@ -11,7 +11,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.DocumentsContract;
-import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.View;
@@ -598,11 +597,11 @@ public class LauncherActivity extends Activity {
     private void requestStorage() {
         if (Build.VERSION.SDK_INT >= 30) {
             try {
-                startActivityForResult(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
                         Uri.parse("package:" + getPackageName())), REQ_STORAGE_SETTINGS);
             } catch (Throwable e) {
                 try {
-                    startActivityForResult(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                    startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
                             REQ_STORAGE_SETTINGS);
                 } catch (Throwable e2) {
                     pendingQuickInstall = false;
