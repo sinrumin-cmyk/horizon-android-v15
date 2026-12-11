@@ -53,14 +53,9 @@ jobs:
 
       - name: Build libhorizon_game.so
         working-directory: horizon
-        # Thin-LTO `codegen-units = 1` died with SIGTERM on the 2-core
-        # private runner while codegenning horizon-client. Sixteen units and
-        # no LTO keep the peak per-rustc footprint and the link small.
-        env:
-          CARGO_BUILD_JOBS: "4"
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-          CARGO_PROFILE_RELEASE_INCREMENTAL: "false"
+        # The public runner has 4 cores and 16 GiB: the shipped release
+        # profile (thin LTO, codegen-units = 1) fits here. It did not fit
+        # the 2-core/7 GiB private runner, which is why this repo is public.
         run: |
           free -m
           df -h .
@@ -70,6 +65,7 @@ jobs:
             build --release --lib -p horizon-game --no-default-features --features audio
           cp "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so \
             "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+          ls -lh "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
 
       - uses: actions/setup-java@v4
         with:
