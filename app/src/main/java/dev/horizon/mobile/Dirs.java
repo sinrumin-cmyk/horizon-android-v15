@@ -24,7 +24,7 @@ final class Dirs {
 
     /** SHA-256 of that asset, checked before unpacking. */
     static final String GAME_FILES_SHA256 =
-            "3187aecb8bdaa5230fb652abe907b882dfb8765ec821f9e75bfd2667cda10561";
+            "246fa177879eb50bb1fd9105f04255dcbeed0ebf534cb090b4807ed25e7419ed";
     static File logs(Context c) { return new File(home(c), "logs"); }
     static File crashes(Context c) { return new File(home(c), "crash-reports"); }
     static File javaCrash(Context c) { return new File(logs(c), "java-crash.txt"); }
