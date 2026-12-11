@@ -165,16 +165,9 @@ public final class ControlsView extends View {
 
     @Override
     public WindowInsets onApplyWindowInsets(WindowInsets in) {
+        // The layout may enter the display cutout (the selfie camera area): controls are
+        // placed over the whole window, exactly as the editor's canvas places them.
         insetL = insetT = insetR = insetB = 0;
-        if (Build.VERSION.SDK_INT >= 28) {
-            DisplayCutout dc = in.getDisplayCutout();
-            if (dc != null) {
-                insetL = dc.getSafeInsetLeft();
-                insetT = dc.getSafeInsetTop();
-                insetR = dc.getSafeInsetRight();
-                insetB = dc.getSafeInsetBottom();
-            }
-        }
         relayout();
         return super.onApplyWindowInsets(in);
     }
