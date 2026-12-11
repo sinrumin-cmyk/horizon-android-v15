@@ -19,8 +19,18 @@ import android.view.ViewGroup;
 import android.widget.*;
 import android.widget.Switch;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -250,13 +260,14 @@ public class LauncherActivity extends Activity {
 
         // ---- game files
         LinearLayout files = m.card("Файлы игры", "📦");
-        TextView help = m.text("Файлы готовятся из твоей копии Minecraft Java (папка " + Dirs.VERSION
-                + " из game-files/horizon-client). На телефоне tools/termux_prepare.sh кладёт готовый "
-                + "horizon-" + Dirs.VERSION + "-files.zip в «Загрузки»: кнопка ниже заберёт его сама. "
-                + "На ПК папку " + Dirs.VERSION + " запакуй в zip и выбери вручную.", Md3.BODY, m.onVariant);
+        TextView help = m.text("Кнопка «Скачать и установить» заберёт готовый архив " + Dirs.VERSION
+                + " из интернета и распакует его. Если архив уже лежит в «Загрузках» — «Установить из Загрузок». "
+                + "С ПК папку " + Dirs.VERSION + " из game-files/horizon-client запакуй в zip и выбери вручную.",
+                Md3.BODY, m.onVariant);
         help.setPadding(0, px(12), 0, 0);
         files.addView(help);
-        files.addView(m.filled("Быстрая установка из Загрузок", v -> quickInstall()), m.buttonParams(14, 48));
+        files.addView(m.filled("Скачать и установить", v -> downloadAndInstall()), m.buttonParams(14, 48));
+        files.addView(m.outlinedButton("Установить из Загрузок", v -> quickInstall()), m.buttonParams(10, 48));
         files.addView(m.outlinedButton("Выбрать zip вручную", v -> pickZip()), m.buttonParams(10, 48));
         importState = m.text("", Md3.BODY, m.onVariant);
         importState.setPadding(0, px(8), 0, 0);
@@ -335,7 +346,7 @@ public class LauncherActivity extends Activity {
     private void refreshStatus() {
         boolean ok = Dirs.hasResources(this);
         StringBuilder s = new StringBuilder();
-        s.append(ok ? "✔  Файлы игры на месте" : "✖  Файлов игры нет: нажми «Быстрая установка»");
+        s.append(ok ? "✔  Файлы игры на месте" : "✖  Файлов игры нет: нажми «Скачать и установить»");
         if (crashedSinceLastLaunch()) s.append("\n⚠  Прошлый запуск завершился ошибкой: смотри «Логи и ошибки»");
         status.setText(s);
         status.setTextColor(ok ? m.onPrimaryContainer : m.onErrorContainer);
@@ -395,10 +406,10 @@ public class LauncherActivity extends Activity {
         if (!Dirs.hasResources(this)) {
             m.show(new android.app.AlertDialog.Builder(this)
                     .setTitle("Файлы игры не установлены")
-                    .setMessage("Лаунчер сам возьмёт horizon-*.zip из папки «Загрузки» (так его кладёт "
-                            + "tools/termux_prepare.sh) или можно выбрать архив вручную.")
-                    .setPositiveButton("Установить", (d, w) -> quickInstall())
-                    .setNeutralButton("Выбрать вручную", (d, w) -> pickZip())
+                    .setMessage("Лаунчер скачает готовый архив " + Dirs.VERSION + " из интернета и распакует его. "
+                            + "Если архив уже есть в «Загрузках», можно взять его оттуда.")
+                    .setPositiveButton("Скачать", (d, w) -> downloadAndInstall())
+                    .setNeutralButton("Из Загрузок", (d, w) -> quickInstall())
                     .setNegativeButton("Отмена", null));
             return;
         }
@@ -493,6 +504,73 @@ public class LauncherActivity extends Activity {
         i.putExtra("android.provider.extra.INITIAL_URI",
                 DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download"));
         startActivityForResult(i, PICK_ZIP);
+    }
+
+    private interface Progress { void on(long done, long total); }
+
+    /** One tap: download the prepared zip from the public release, verify it and unpack it. */
+    private void downloadAndInstall() {
+        final File zip = new File(Dirs.home(this), "horizon-" + Dirs.VERSION + "-files.zip");
+        importState.setText("Скачивание…");
+        new Thread(() -> {
+            try {
+                download(Dirs.gameFilesUrl(), zip, (done, total) -> {
+                    String text = total > 0
+                            ? "Скачано " + (done >> 20) + " из " + (total >> 20) + " МБ…"
+                            : "Скачано " + (done >> 20) + " МБ…";
+                    runOnUiThread(() -> importState.setText(text));
+                });
+                if (!sha256(zip).equals(Dirs.GAME_FILES_SHA256)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    zip.delete();
+                    throw new IOException("скачанный файл повреждён (не совпал SHA-256)");
+                }
+                runOnUiThread(() -> startImport(Uri.fromFile(zip), zip.getName()));
+            } catch (Throwable e) {
+                runOnUiThread(() -> importState.setText("Ошибка скачивания: " + e.getMessage()));
+            }
+        }, "download").start();
+    }
+
+    private static void download(String url, File out, Progress progress) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setConnectTimeout(20_000);
+        c.setReadTimeout(60_000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", "horizon-android");
+        try {
+            int code = c.getResponseCode();
+            if (code != 200) throw new IOException("HTTP " + code);
+            long total = c.getContentLengthLong();
+            File tmp = new File(out.getPath() + ".part");
+            long done = 0, shown = 0;
+            try (InputStream in = new BufferedInputStream(c.getInputStream());
+                 OutputStream os = new BufferedOutputStream(new FileOutputStream(tmp))) {
+                byte[] buf = new byte[1 << 16];
+                for (int r; (r = in.read(buf)) > 0; ) {
+                    os.write(buf, 0, r);
+                    done += r;
+                    if (done - shown >= (1 << 20)) {
+                        shown = done;
+                        progress.on(done, total);
+                    }
+                }
+            }
+            if (!tmp.renameTo(out)) throw new IOException("не удалось сохранить " + out.getName());
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static String sha256(File f) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (InputStream in = new BufferedInputStream(new FileInputStream(f))) {
+            byte[] buf = new byte[1 << 16];
+            for (int r; (r = in.read(buf)) > 0; ) md.update(buf, 0, r);
+        }
+        StringBuilder s = new StringBuilder();
+        for (byte b : md.digest()) s.append(String.format("%02x", b));
+        return s.toString();
     }
 
     /** One tap: take the newest horizon-*.zip from Downloads and unpack it in place. */
