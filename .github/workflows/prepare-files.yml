@@ -45,6 +45,9 @@ jobs:
           java-version: "25"
 
       - name: Download Minecraft 26.3
+        env:
+          # Mojang republished 26.3; this is the JSON hash research-lock.json pins.
+          HORIZON_VERSION_JSON: https://piston-meta.mojang.com/v1/packages/11f1aefe473eefba0af62e3286c33b692807b2eb/26.3.json
         run: |
           python3 tools/fetch_minecraft.py horizon/research-lock.json "$HOME/.minecraft"
           df -h .

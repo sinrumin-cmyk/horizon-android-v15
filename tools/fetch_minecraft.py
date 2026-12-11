@@ -48,11 +48,17 @@ def main():
     version = lock["version"]
     print(f"Version {version}")
 
-    manifest = json.loads(get(MANIFEST))
-    entry = next((v for v in manifest["versions"] if v["id"] == version), None)
-    if not entry:
-        sys.exit(f"{version} is not in Mojang's version manifest")
-    vjson_bytes = get(entry["url"])
+    override = os.environ.get("HORIZON_VERSION_JSON")
+    if override:
+        # A republished 26.3 JSON is not necessarily one horizon-prepare accepts.
+        # Pinning this URL keeps the jars, asset index and manifest hash consistent.
+        vjson_bytes = get(override)
+    else:
+        manifest = json.loads(get(MANIFEST))
+        entry = next((v for v in manifest["versions"] if v["id"] == version), None)
+        if not entry:
+            sys.exit(f"{version} is not in Mojang's version manifest")
+        vjson_bytes = get(entry["url"])
     accepted = [lock["manifest_sha1"], *lock.get("accepted_manifest_sha1", [])]
     if sha1(vjson_bytes) not in accepted:
         print("WARNING: the version JSON is not one the lock knows; prepare may refuse it.")
