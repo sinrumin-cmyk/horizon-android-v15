@@ -146,6 +146,20 @@ edit(client / "src/game/runtime/loading_screen.rs", [(
     "            return;\n        }",
 )])
 
+# The touch overlay's sticks and buttons ride the merged pad state to drive the game, but they
+# are not a controller: observing them would latch pad mode (pad glyphs, focus-ring navigation,
+# a "virtual controller") for the whole session. On Android only a real pad counts as activity.
+edit(client / "src/game/interface/pad/mod.rs", [(
+    "        let activity = self.pad.activity.observe(&state, &self.settings.controller);",
+    "        #[cfg(target_os = \"android\")]\n"
+    "        let activity = self\n"
+    "            .pad\n"
+    "            .activity\n"
+    "            .observe(&hardware.merge(&self.pad.injected), &self.settings.controller);\n"
+    "        #[cfg(not(target_os = \"android\"))]\n"
+    "        let activity = self.pad.activity.observe(&state, &self.settings.controller);",
+)])
+
 # The cdylib is the game crate: it can start the mod host, which the client cannot depend on.
 # `android_main` lives there and calls `horizon_game::main`.
 edit(root / "crates/horizon-game/src/lib.rs", [
