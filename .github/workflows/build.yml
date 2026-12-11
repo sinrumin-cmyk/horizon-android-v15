@@ -99,8 +99,11 @@ jobs:
           HORIZON_KEYSTORE_PASSWORD: ${{ secrets.HORIZON_KEYSTORE_PASSWORD }}
           HORIZON_KEY_ALIAS: ${{ secrets.HORIZON_KEY_ALIAS }}
           HORIZON_KEY_PASSWORD: ${{ secrets.HORIZON_KEY_PASSWORD }}
-          HORIZON_VERSION_CODE: ${{ 1500 + github.run_number }}
-        run: gradle assembleDebug --no-daemon
+          HORIZON_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          export HORIZON_VERSION_CODE=$((1500 + HORIZON_RUN_NUMBER))
+          echo "versionCode=$HORIZON_VERSION_CODE"
+          gradle assembleDebug --no-daemon
 
       - name: Check the stable signature
         run: |
